@@ -5,7 +5,7 @@
 //! text content (so multi-line values aren't normalized away by attribute
 //! parsing rules).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::database::models::{IWField, IWItem};
 use crate::error::Result;
@@ -14,6 +14,11 @@ const VERSION: &str = "1";
 
 /// Generate an XML document from wallet items and fields.
 pub fn generate_xml(items: &[IWItem], fields: &[IWField]) -> Result<Vec<u8>> {
+    xml_of(items, fields, None)
+}
+
+/// The XML of the listed items only (see [`super::listed`]).
+pub(crate) fn xml_of(items: &[IWItem], fields: &[IWField], only: Option<&HashSet<String>>) -> Result<Vec<u8>> {
     let mut fields_by_item: HashMap<&str, Vec<&IWField>> = HashMap::new();
     for f in fields {
         if !f.deleted {
@@ -33,7 +38,7 @@ pub fn generate_xml(items: &[IWItem], fields: &[IWField]) -> Result<Vec<u8>> {
     ));
     out.push_str("  <items>\n");
 
-    let mut entries: Vec<&IWItem> = items.iter().filter(|i| !i.deleted).collect();
+    let mut entries: Vec<&IWItem> = items.iter().filter(|i| !i.deleted && super::listed(i, only)).collect();
     entries.sort_by_key(|a| a.name.to_lowercase());
 
     for item in entries {

@@ -3,6 +3,8 @@
 //! Produces a single JSON document with all non-deleted items and fields.
 //! Reuses the existing `IWItem` / `IWField` `Serialize` derives.
 
+use std::collections::HashSet;
+
 use serde::Serialize;
 
 use crate::database::models::{IWField, IWItem};
@@ -23,12 +25,20 @@ struct JsonExport<'a> {
 
 /// Generate a pretty-printed JSON document from wallet items and fields.
 pub fn generate_json(items: &[IWItem], fields: &[IWField]) -> Result<Vec<u8>> {
+    json_of(items, fields, None)
+}
+
+/// The JSON of the listed items and their fields only (see [`super::listed`]).
+pub(crate) fn json_of(items: &[IWItem], fields: &[IWField], only: Option<&HashSet<String>>) -> Result<Vec<u8>> {
     let payload = JsonExport {
         format: FORMAT,
         version: VERSION,
         exported_at: crate::time::now(),
-        items: items.iter().filter(|i| !i.deleted).collect(),
-        fields: fields.iter().filter(|f| !f.deleted).collect(),
+        items: items.iter().filter(|i| !i.deleted && super::listed(i, only)).collect(),
+        fields: fields
+            .iter()
+            .filter(|f| !f.deleted && only.is_none_or(|s| s.contains(&f.item_id)))
+            .collect(),
     };
 
     serde_json::to_vec_pretty(&payload)

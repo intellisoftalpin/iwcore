@@ -13,6 +13,11 @@ pub use json::generate_json;
 pub use pdf::generate_pdf;
 pub use xml::generate_xml;
 
+pub(crate) use csv::csv_of;
+pub(crate) use json::json_of;
+pub(crate) use pdf::pdf_of;
+pub(crate) use xml::xml_of;
+
 use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
@@ -95,6 +100,12 @@ impl PDFItemModel {
     pub fn is_field(&self) -> bool {
         self.item_type == ExportItemType::Field
     }
+}
+
+/// Whether an export lists this item: every item when `only` is `None`, else
+/// the chosen ones. Unlisted folders above a chosen item still name its path.
+pub(crate) fn listed(item: &IWItem, only: Option<&HashSet<String>>) -> bool {
+    only.is_none_or(|ids| ids.contains(&item.item_id))
 }
 
 /// Folder path of an item, `"Banking / Credit Cards"`, or `""` at the top level.

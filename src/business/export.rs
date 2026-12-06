@@ -3,10 +3,17 @@
 //! Every export is the plaintext vault. It is returned in a buffer that is
 //! wiped on drop; callers hand it to the user (share sheet, save dialog) and
 //! must not keep or persist their own copy.
+//!
+//! `export_*_items` export chosen entries only: the same document, listing
+//! exactly those entries and their fields. Folders above an entry are not
+//! listed; PDF and CSV still show the entry's folder path.
+
+use std::collections::HashSet;
 
 use zeroize::Zeroizing;
 
-use crate::error::Result;
+use crate::error::{Result, WalletError};
+use crate::{IWField, IWItem};
 use super::wallet::Wallet;
 
 impl Wallet {
@@ -58,14 +65,81 @@ impl Wallet {
         crate::export::generate_xml(&items, &fields).map(Zeroizing::new)
     }
 
+    /// Export the chosen entries as a PDF document. See [`Self::export_pdf`].
+    ///
+    /// Fails with `ItemNotFound` when an id is unknown or deleted, and with
+    /// `InvalidInput` for a folder or an empty choice; nothing is exported then.
+    pub fn export_pdf_items(&mut self, item_ids: &[String]) -> Result<Zeroizing<Vec<u8>>> {
+        let (items, fields, only) = self.chosen_for_export(item_ids)?;
+        crate::export::pdf_of(&items, &fields, Some(&only)).map(Zeroizing::new)
+    }
+
+    /// Export the chosen entries as CSV. See [`Self::export_csv`] and
+    /// [`Self::export_pdf_items`] for the errors.
+    pub fn export_csv_items(&mut self, item_ids: &[String]) -> Result<Zeroizing<Vec<u8>>> {
+        let (items, fields, only) = self.chosen_for_export(item_ids)?;
+        crate::export::csv_of(&items, &fields, Some(&only)).map(Zeroizing::new)
+    }
+
+    /// Export the chosen entries as JSON. See [`Self::export_json`] and
+    /// [`Self::export_pdf_items`] for the errors.
+    pub fn export_json_items(&mut self, item_ids: &[String]) -> Result<Zeroizing<Vec<u8>>> {
+        let (items, fields, only) = self.chosen_for_export(item_ids)?;
+        crate::export::json_of(&items, &fields, Some(&only)).map(Zeroizing::new)
+    }
+
+    /// Export the chosen entries as XML. See [`Self::export_xml`] and
+    /// [`Self::export_pdf_items`] for the errors.
+    pub fn export_xml_items(&mut self, item_ids: &[String]) -> Result<Zeroizing<Vec<u8>>> {
+        let (items, fields, only) = self.chosen_for_export(item_ids)?;
+        crate::export::xml_of(&items, &fields, Some(&only)).map(Zeroizing::new)
+    }
+
+    /// All items (folder paths need the folders), the chosen entries' fields
+    /// only, and the checked choice.
+    fn chosen_for_export(&mut self, item_ids: &[String]) -> Result<(Vec<IWItem>, Vec<IWField>, HashSet<String>)> {
+        self.ensure_unlocked()?;
+        let only = self.chosen_entries(item_ids)?;
+        let items = self.get_items()?.to_vec();
+        let mut fields: Vec<IWField> =
+            self.get_fields()?.iter().filter(|f| only.contains(&f.item_id)).cloned().collect();
+        show_passkeys(&mut fields);
+        Ok((items, fields, only))
+    }
+
+    /// The chosen entries, checked against the vault: each id must be a live
+    /// entry (not deleted, not a folder, not the root), and at least one is
+    /// needed. A repeated id counts once.
+    pub(crate) fn chosen_entries(&mut self, item_ids: &[String]) -> Result<HashSet<String>> {
+        if item_ids.is_empty() {
+            return Err(WalletError::InvalidInput("no entries chosen for export".into()));
+        }
+        let items = self.get_items()?;
+        for id in item_ids {
+            match items.iter().find(|i| &i.item_id == id) {
+                Some(i) if i.deleted => return Err(WalletError::ItemNotFound(id.clone())),
+                Some(i) if i.folder || i.is_root() => {
+                    return Err(WalletError::InvalidInput(format!("{id} is a folder, not an entry")));
+                }
+                Some(_) => {}
+                None => return Err(WalletError::ItemNotFound(id.clone())),
+            }
+        }
+        Ok(item_ids.iter().cloned().collect())
+    }
+
     /// Fields as exports show them: a passkey becomes one readable line,
     /// `Passkey · <site> · <user>`, never its key.
     fn export_fields(&mut self) -> Result<Vec<crate::IWField>> {
         let mut fields = self.get_fields()?.to_vec();
-        for f in fields.iter_mut().filter(|f| f.field_type == crate::passkey::FIELD_PASSKEY) {
-            f.value = crate::passkey::vault::display_text(&f.value);
-        }
+        show_passkeys(&mut fields);
         Ok(fields)
+    }
+}
+
+fn show_passkeys(fields: &mut [IWField]) {
+    for f in fields.iter_mut().filter(|f| f.field_type == crate::passkey::FIELD_PASSKEY) {
+        f.value = crate::passkey::vault::display_text(&f.value);
     }
 }
 

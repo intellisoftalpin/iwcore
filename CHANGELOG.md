@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.8.1
+
+### Added
+
+- **Export of chosen entries** (IW-17): `Wallet::export_cxf_items`,
+  `export_pdf_items`, `export_csv_items`, `export_json_items` and
+  `export_xml_items` take entry ids and export exactly those entries with
+  their fields, in the same document format as the whole-vault export.
+  Folders are not listed: CXF has no collections, JSON and XML only the
+  entries; PDF and CSV still show each entry's folder path. An unknown or
+  deleted id is refused with `ItemNotFound`, a folder, the root or an empty
+  choice with `InvalidInput`, and nothing is exported then. A repeated id
+  counts once. Only the chosen entries' fields are read into the export.
+- The existing exports (`export_cxf`, `export_pdf`, `export_csv`,
+  `export_json`, `export_xml`, `export::generate_*`) are unchanged.
+
 ## 0.8.0
 
 ### Added

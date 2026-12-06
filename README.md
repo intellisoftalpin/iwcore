@@ -299,6 +299,10 @@ let report = wallet.import_cxf(&payload, &ImportOptions { backup_folder: backups
 
 // Moving out: the whole vault, losslessly.
 let cxf = wallet.export_cxf(&ExportOptions::default())?;
+
+// Or chosen entries only (no folders); PDF/CSV/JSON/XML work the same way.
+let one = wallet.export_cxf_items(&[item_id.clone()])?;
+let pdf = wallet.export_pdf_items(&[item_id])?;
 ```
 
 An import takes an automatic backup, writes everything in one transaction,
