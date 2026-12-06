@@ -10,7 +10,7 @@
 //!   `printpdf`. No text-layout engine is pulled in for this; the layout is
 //!   simple enough to do by hand and keeps the dependency tree small.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use printpdf::{
     Color, Line, LinePoint, Mm, Op, ParsedFont, PdfDocument, PdfFontHandle, PdfPage,
@@ -53,7 +53,13 @@ pub(crate) enum Band {
 
 /// Decide the content: non-deleted, non-folder entries sorted by name, each
 /// with its non-deleted fields in sort order.
+#[cfg(test)]
 pub(crate) fn layout(items: &[IWItem], fields: &[IWField]) -> Vec<Card> {
+    layout_of(items, fields, None)
+}
+
+/// [`layout`] of the listed items only (see [`super::listed`]).
+fn layout_of(items: &[IWItem], fields: &[IWField], only: Option<&HashSet<String>>) -> Vec<Card> {
     let mut fields_by_item: HashMap<&str, Vec<&IWField>> = HashMap::new();
     for field in fields.iter().filter(|f| !f.deleted) {
         fields_by_item.entry(field.item_id.as_str()).or_default().push(field);
@@ -66,7 +72,7 @@ pub(crate) fn layout(items: &[IWItem], fields: &[IWField]) -> Vec<Card> {
         items.iter().map(|item| (item.item_id.as_str(), item)).collect();
 
     let mut entries: Vec<&IWItem> =
-        items.iter().filter(|item| !item.deleted && !item.folder).collect();
+        items.iter().filter(|item| !item.deleted && !item.folder && super::listed(item, only)).collect();
     entries.sort_by_key(|a| a.name.to_lowercase());
 
     entries
@@ -107,7 +113,13 @@ pub(crate) fn bands(cards: &[Card]) -> Vec<Band> {
 /// Produces a compact 2-column card layout of all non-deleted entries with
 /// their fields, sorted alphabetically.
 pub fn generate_pdf(items: &[IWItem], fields: &[IWField]) -> Result<Vec<u8>> {
-    let cards = layout(items, fields);
+    pdf_of(items, fields, None)
+}
+
+/// The PDF of the listed items only (see [`super::listed`]); the others still
+/// name the folder path on each card.
+pub(crate) fn pdf_of(items: &[IWItem], fields: &[IWField], only: Option<&HashSet<String>>) -> Result<Vec<u8>> {
+    let cards = layout_of(items, fields, only);
     let date = crate::time::format_utc(&crate::time::now(), "%Y-%m-%d %H:%M UTC");
     render(&cards, &date)
 }
@@ -569,6 +581,23 @@ mod tests {
                     rows: vec![("First".into(), "1".into()), ("Second".into(), "2".into())],
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn layout_of_chosen_items_keeps_only_their_cards_and_the_folder_path() {
+        let items = vec![
+            item("__ROOT__", "Root", None, true, false),
+            item("f", "Banking", Some("__ROOT__"), true, false),
+            item("b", "beta", Some("f"), false, false),
+            item("a", "Alpha", Some("__ROOT__"), false, false),
+        ];
+        let fields = vec![field("b", "1", "Pass", "pw-b", 0, false), field("a", "2", "Pass", "pw-a", 0, false)];
+        let only: HashSet<String> = ["b".to_string()].into();
+        let cards = layout_of(&items, &fields, Some(&only));
+        assert_eq!(
+            cards,
+            vec![Card { name: "beta".into(), path: "Banking".into(), rows: vec![("Pass".into(), "pw-b".into())] }]
         );
     }
 

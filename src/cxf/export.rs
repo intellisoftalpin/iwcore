@@ -1,6 +1,6 @@
 //! IntelliWallet → CXF.
 //!
-//! The whole vault, or chosen folders, as a CXF document. Lossless: a value
+//! The whole vault, chosen folders, or chosen entries as a CXF document. Lossless: a value
 //! goes into a typed CXF credential when its meaning is exact, and everything
 //! else (old passwords, secret questions, seed phrases, custom labels, extra
 //! values of a type that appears twice) into one `custom-fields` credential per
@@ -37,14 +37,37 @@ pub struct ExportOptions {
     pub folder_ids: Option<Vec<String>>,
 }
 
+/// What [`Wallet::export_cxf`] and [`Wallet::export_cxf_items`] take.
+enum Choice<'a> {
+    Options(&'a ExportOptions),
+    Entries(HashSet<String>),
+}
+
 impl Wallet {
     /// Export as CXF JSON. See the module documentation.
     pub fn export_cxf(&mut self, options: &ExportOptions) -> Result<Zeroizing<String>> {
+        self.export_cxf_of(Choice::Options(options))
+    }
+
+    /// Export only the chosen entries as CXF JSON, with their fields and
+    /// passkeys and no collections (folders are not exported).
+    ///
+    /// Fails with `ItemNotFound` when an id is unknown or deleted, and with
+    /// `InvalidInput` for a folder or an empty choice; nothing is exported then.
+    pub fn export_cxf_items(&mut self, item_ids: &[String]) -> Result<Zeroizing<String>> {
+        let chosen = self.chosen_entries(item_ids)?;
+        self.export_cxf_of(Choice::Entries(chosen))
+    }
+
+    fn export_cxf_of(&mut self, choice: Choice<'_>) -> Result<Zeroizing<String>> {
         let database_id = self.get_properties()?.database_id;
         let items: Vec<IWItem> = self.get_items()?.iter().filter(|i| !i.deleted).cloned().collect();
         let fields = WipedFields(self.get_fields()?.iter().filter(|f| !f.deleted).cloned().collect());
 
-        let in_scope = scope(&items, options)?;
+        let in_scope = match &choice {
+            Choice::Options(options) => scope(&items, options)?,
+            Choice::Entries(ids) => items.iter().map(|i| i.item_id.as_str()).filter(|id| ids.contains(*id)).collect(),
+        };
         let mut by_item: HashMap<&str, Vec<&IWField>> = HashMap::new();
         for f in &fields.0 {
             by_item.entry(f.item_id.as_str()).or_default().push(f);
@@ -71,9 +94,14 @@ impl Wallet {
         for i in items.iter().filter(|i| !i.is_root() && in_scope.contains(i.item_id.as_str())) {
             children.entry(i.parent_id.as_deref().unwrap_or(ROOT_ID)).or_default().push(i);
         }
-        let roots: Vec<&IWItem> = match &options.folder_ids {
-            None => children.get(ROOT_ID).cloned().unwrap_or_default().into_iter().filter(|i| i.folder).collect(),
-            Some(ids) => items.iter().filter(|i| i.folder && ids.contains(&i.item_id)).collect(),
+        let roots: Vec<&IWItem> = match &choice {
+            Choice::Options(ExportOptions { folder_ids: None }) => {
+                children.get(ROOT_ID).cloned().unwrap_or_default().into_iter().filter(|i| i.folder).collect()
+            }
+            Choice::Options(ExportOptions { folder_ids: Some(ids) }) => {
+                items.iter().filter(|i| i.folder && ids.contains(&i.item_id)).collect()
+            }
+            Choice::Entries(_) => Vec::new(),
         };
         let mut guard = HashSet::new();
         let collections: Vec<CollectionView<'_>> = roots.iter().map(|f| collection_view(f, &children, &mut guard, 1)).collect();

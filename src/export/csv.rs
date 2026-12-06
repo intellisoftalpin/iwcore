@@ -4,7 +4,7 @@
 //! the parent item's id/name/path/folder flag as context columns.
 //! Items with no fields still get one row (empty field columns).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::compute_path;
 
@@ -15,6 +15,12 @@ const HEADER: &str = "item_id,item_name,item_path,item_is_folder,field_id,field_
 
 /// Generate a CSV document from wallet items and fields.
 pub fn generate_csv(items: &[IWItem], fields: &[IWField]) -> Result<Vec<u8>> {
+    csv_of(items, fields, None)
+}
+
+/// The CSV of the listed items only (see [`super::listed`]); the others still
+/// name the folder path.
+pub(crate) fn csv_of(items: &[IWItem], fields: &[IWField], only: Option<&HashSet<String>>) -> Result<Vec<u8>> {
     let items_map: HashMap<&str, &IWItem> = items
         .iter()
         .map(|item| (item.item_id.as_str(), item))
@@ -36,7 +42,7 @@ pub fn generate_csv(items: &[IWItem], fields: &[IWField]) -> Result<Vec<u8>> {
     let mut out = String::new();
     out.push_str(HEADER);
 
-    let mut entries: Vec<&IWItem> = items.iter().filter(|i| !i.deleted).collect();
+    let mut entries: Vec<&IWItem> = items.iter().filter(|i| !i.deleted && super::listed(i, only)).collect();
     entries.sort_by_key(|a| a.name.to_lowercase());
 
     for item in entries {
